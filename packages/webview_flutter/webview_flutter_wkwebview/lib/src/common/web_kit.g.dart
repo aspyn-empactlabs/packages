@@ -2714,6 +2714,13 @@ class HTTPCookie extends NSObject {
 /// `WKNavigationDelegate` responds with a completion handler that takes two
 /// values. The wrapper returns this class instead to handle this scenario.
 class AuthenticationChallengeResponse extends PigeonInternalProxyApiBaseClass {
+  // Keep the Dart-side proxy alive briefly so the native instance isn't
+  // released while the auth callback response is still in flight.
+  static const Duration _hostInstanceKeepAlive = Duration(seconds: 5);
+  static final Map<int, AuthenticationChallengeResponse>
+  _retainedHostInstances = <int, AuthenticationChallengeResponse>{};
+  static final Map<int, Timer> _retainedHostInstanceTimers = <int, Timer>{};
+
   /// Creates an [AuthenticationChallengeResponse].
   ///
   /// Due to https://github.com/flutter/flutter/issues/162437, this should only
@@ -2912,8 +2919,29 @@ class AuthenticationChallengeResponse extends PigeonInternalProxyApiBaseClass {
         message: 'Host platform returned null value for non-null return value.',
       );
     } else {
-      return (pigeonVar_replyList[0] as AuthenticationChallengeResponse?)!;
+      final AuthenticationChallengeResponse result =
+          (pigeonVar_replyList[0] as AuthenticationChallengeResponse?)!;
+      return _retainHostInstance(result);
     }
+  }
+
+  static AuthenticationChallengeResponse _retainHostInstance(
+    AuthenticationChallengeResponse response,
+  ) {
+    final int? identifier = response.pigeon_instanceManager.getIdentifier(
+      response,
+    );
+    if (identifier == null) {
+      return response;
+    }
+
+    _retainedHostInstanceTimers.remove(identifier)?.cancel();
+    _retainedHostInstances[identifier] = response;
+    _retainedHostInstanceTimers[identifier] = Timer(_hostInstanceKeepAlive, () {
+      _retainedHostInstanceTimers.remove(identifier)?.cancel();
+      _retainedHostInstances.remove(identifier);
+    });
+    return response;
   }
 
   @override
