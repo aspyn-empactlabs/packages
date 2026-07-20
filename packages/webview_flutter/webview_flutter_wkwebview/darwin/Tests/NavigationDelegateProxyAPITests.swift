@@ -135,6 +135,32 @@ class NavigationDelegateProxyAPITests: XCTestCase {
     XCTAssertEqual(credentialResult?.password, "password1")
     XCTAssertEqual(credentialResult?.persistence, URLCredential.Persistence.none)
   }
+
+  /// Regression test for the fatal `NSInternalInconsistencyException`
+  /// ("Completion handler passed to ... didReceiveAuthenticationChallenge ...
+  /// was not called"). When the web view / Flutter engine is torn down while an
+  /// authentication challenge is still pending, the Dart reply never arrives and
+  /// the captured completion handler used to be released without being invoked,
+  /// which crashes the app via WebKit's `CompletionHandlerCallChecker`. The
+  /// completion handler must always be called exactly once.
+  @MainActor func testDidReceiveAuthenticationChallengeCallsCompletionHandlerWhenReplyNeverArrives()
+  {
+    let api = TestNavigationDelegateApiNeverReplies()
+    let registrar = TestProxyApiRegistrar()
+    let instance = NavigationDelegateImpl(api: api, registrar: registrar)
+    let webView = WKWebView(frame: .zero)
+    let challenge = URLAuthenticationChallenge(
+      protectionSpace: URLProtectionSpace(), proposedCredential: nil, previousFailureCount: 3,
+      failureResponse: nil, error: nil, sender: TestURLAuthenticationChallengeSender())
+
+    let callbackExpectation = expectation(
+      description: "completion handler must be called even when Dart never replies")
+    instance.webView(webView, didReceive: challenge) { _, _ in
+      callbackExpectation.fulfill()
+    }
+
+    wait(for: [callbackExpectation], timeout: 2.0)
+  }
 }
 
 class TestNavigationDelegateApi: PigeonApiProtocolWKNavigationDelegate {
@@ -235,6 +261,27 @@ class TestNavigationDelegateApi: PigeonApiProtocolWKNavigationDelegate {
         AuthenticationChallengeResponse(
           disposition: .useCredential,
           credential: URLCredential(user: "user1", password: "password1", persistence: .none))))
+  }
+}
+
+/// Simulates the Dart side never sending a reply for the authentication
+/// challenge, e.g. because the web view or Flutter engine was torn down while
+/// the challenge was still in flight. The reply closure is neither invoked nor
+/// retained, so it is released without the completion handler ever being called.
+class TestNavigationDelegateApiNeverReplies: TestNavigationDelegateApi {
+  override func didReceiveAuthenticationChallenge(
+    pigeonInstance pigeonInstanceArg: WKNavigationDelegate, webView webViewArg: WKWebView,
+    challenge challengeArg: URLAuthenticationChallenge,
+    completion:
+      @escaping (
+        Result<
+          webview_flutter_wkwebview.AuthenticationChallengeResponse,
+          webview_flutter_wkwebview.PigeonError
+        >
+      ) -> Void
+  ) {
+    didReceiveAuthenticationChallengeArgs = [webViewArg, challengeArg]
+    // Intentionally does not call or retain `completion`.
   }
 }
 
