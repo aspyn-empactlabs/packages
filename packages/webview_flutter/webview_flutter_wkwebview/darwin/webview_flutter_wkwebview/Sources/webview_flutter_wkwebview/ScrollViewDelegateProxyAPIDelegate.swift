@@ -10,7 +10,13 @@
   /// Implementation of `UIScrollViewDelegate` that calls to Dart in callback methods.
   class ScrollViewDelegateImpl: NSObject, UIScrollViewDelegate {
     let api: PigeonApiProtocolUIScrollViewDelegate
-    unowned let registrar: ProxyAPIRegistrar
+    // Held weakly for consistency with the other delegates and as
+    // defense-in-depth. `UIScrollView.delegate` is a weak property, so this
+    // delegate is owned by the registrar's instance manager and does not
+    // normally outlive the registrar; `weak` (rather than `unowned`) ensures any
+    // unexpected late callback is a safe no-op instead of a dangling-reference
+    // abort.
+    weak var registrar: ProxyAPIRegistrar?
 
     init(api: PigeonApiProtocolUIScrollViewDelegate, registrar: ProxyAPIRegistrar) {
       self.api = api
@@ -18,6 +24,7 @@
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+      guard let registrar = registrar else { return }
       registrar.dispatchOnMainThread { onFailure in
         self.api.scrollViewDidScroll(
           pigeonInstance: self, scrollView: scrollView, x: scrollView.contentOffset.x,
