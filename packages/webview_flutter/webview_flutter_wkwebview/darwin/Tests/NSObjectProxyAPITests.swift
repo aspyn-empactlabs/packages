@@ -58,6 +58,26 @@ class ObjectProxyAPITests: XCTestCase {
 
     XCTAssertEqual(api.observeValueArgs, [keyPath, object, [KeyValueChangeKey.indexes: -1]])
   }
+
+  /// Regression test for the fatal `SIGABRT` ("Attempted to read an unowned
+  /// reference but object ... was already destroyed"). If a KVO callback ever
+  /// arrives after the `ProxyAPIRegistrar` (owned by the plugin/engine) has been
+  /// deallocated during teardown, reading the registrar must be a safe no-op
+  /// instead of aborting the process.
+  func testObserveValueAfterRegistrarDeallocatedIsIgnored() {
+    let api = TestObjectApi()
+    var registrar: TestProxyApiRegistrar? = TestProxyApiRegistrar()
+    let instance = NSObjectImpl(api: api, registrar: registrar!)
+
+    // Simulate engine/plugin teardown: nothing else retains the registrar.
+    registrar = nil
+
+    instance.observeValue(
+      forKeyPath: "myString", of: NSObject(),
+      change: [NSKeyValueChangeKey.indexesKey: -1], context: nil)
+
+    XCTAssertNil(api.observeValueArgs)
+  }
 }
 
 class TestObject: NSObject {

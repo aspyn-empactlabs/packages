@@ -32,6 +32,24 @@ class ScrollViewDelegateProxyAPITests: XCTestCase {
 
       XCTAssertEqual(api.scrollViewDidScrollArgs, [scrollView, x, y])
     }
+
+    /// Regression test for the fatal `SIGABRT` ("Attempted to read an unowned
+    /// reference but object ... was already destroyed"). If a scroll callback
+    /// ever arrives after the `ProxyAPIRegistrar` (owned by the plugin/engine)
+    /// has been deallocated during teardown, reading the registrar must be a
+    /// safe no-op instead of aborting the process.
+    @MainActor func testScrollViewDidScrollAfterRegistrarDeallocatedIsIgnored() {
+      let api = TestScrollViewDelegateApi()
+      var registrar: TestProxyApiRegistrar? = TestProxyApiRegistrar()
+      let instance = ScrollViewDelegateImpl(api: api, registrar: registrar!)
+
+      // Simulate engine/plugin teardown: nothing else retains the registrar.
+      registrar = nil
+
+      instance.scrollViewDidScroll(UIScrollView(frame: .zero))
+
+      XCTAssertNil(api.scrollViewDidScrollArgs)
+    }
   #endif
 }
 

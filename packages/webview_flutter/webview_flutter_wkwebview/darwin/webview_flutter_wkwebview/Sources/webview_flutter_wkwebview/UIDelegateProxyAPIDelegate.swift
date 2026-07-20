@@ -7,7 +7,14 @@ import WebKit
 /// Implementation of `WKUIDelegate` that calls to Dart in callback methods.
 class UIDelegateImpl: NSObject, WKUIDelegate {
   let api: PigeonApiProtocolWKUIDelegate
-  unowned let registrar: ProxyAPIRegistrar
+  // Held weakly for consistency with the other delegates and as
+  // defense-in-depth. `WKWebView.uiDelegate` is a weak property, so this
+  // delegate is owned by the registrar's instance manager and does not normally
+  // outlive the registrar; `weak` (rather than `unowned`) ensures any unexpected
+  // late callback is a safe no-op instead of a dangling-reference abort.
+  // Crash-safety for pending completion handlers is provided separately by
+  // `CallOnceCompletionHandler`.
+  weak var registrar: ProxyAPIRegistrar?
 
   init(api: PigeonApiProtocolWKUIDelegate, registrar: ProxyAPIRegistrar) {
     self.api = api
@@ -18,6 +25,7 @@ class UIDelegateImpl: NSObject, WKUIDelegate {
     _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
     for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
+    guard let registrar = registrar else { return nil }
     registrar.dispatchOnMainThread { onFailure in
       self.api.onCreateWebView(
         pigeonInstance: self, webView: webView, configuration: configuration,
@@ -38,6 +46,14 @@ class UIDelegateImpl: NSObject, WKUIDelegate {
       initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
       decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
     ) {
+      let completion = CallOnceCompletionHandler<WKPermissionDecision>(defaultValue: .deny) {
+        decisionHandler($0)
+      }
+      guard let registrar = registrar else {
+        completion.complete(.deny)
+        return
+      }
+
       let wrapperCaptureType: MediaCaptureType
       switch type {
       case .camera:
@@ -60,14 +76,14 @@ class UIDelegateImpl: NSObject, WKUIDelegate {
             case .success(let decision):
               switch decision {
               case .deny:
-                decisionHandler(.deny)
+                completion.complete(.deny)
               case .grant:
-                decisionHandler(.grant)
+                completion.complete(.grant)
               case .prompt:
-                decisionHandler(.prompt)
+                completion.complete(.prompt)
               }
             case .failure(let error):
-              decisionHandler(.deny)
+              completion.complete(.deny)
               onFailure("WKUIDelegate.requestMediaCapturePermission", error)
             }
           }
@@ -81,6 +97,14 @@ class UIDelegateImpl: NSObject, WKUIDelegate {
       initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
       decisionHandler: @escaping (WKPermissionDecision) -> Void
     ) {
+      let completion = CallOnceCompletionHandler<WKPermissionDecision>(defaultValue: .deny) {
+        decisionHandler($0)
+      }
+      guard let registrar = registrar else {
+        completion.complete(.deny)
+        return
+      }
+
       let wrapperCaptureType: MediaCaptureType
       switch type {
       case .camera:
@@ -103,14 +127,14 @@ class UIDelegateImpl: NSObject, WKUIDelegate {
             case .success(let decision):
               switch decision {
               case .deny:
-                decisionHandler(.deny)
+                completion.complete(.deny)
               case .grant:
-                decisionHandler(.grant)
+                completion.complete(.grant)
               case .prompt:
-                decisionHandler(.prompt)
+                completion.complete(.prompt)
               }
             case .failure(let error):
-              decisionHandler(.deny)
+              completion.complete(.deny)
               onFailure("WKUIDelegate.requestMediaCapturePermission", error)
             }
           }
@@ -124,6 +148,13 @@ class UIDelegateImpl: NSObject, WKUIDelegate {
       _ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
       initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void
     ) {
+      let completion = CallOnceCompletionHandler<Void>(defaultValue: ()) { _ in
+        completionHandler()
+      }
+      guard let registrar = registrar else {
+        completion.complete(())
+        return
+      }
       registrar.dispatchOnMainThread { onFailure in
         self.api.runJavaScriptAlertPanel(
           pigeonInstance: self, webView: webView, message: message, frame: frame
@@ -132,7 +163,7 @@ class UIDelegateImpl: NSObject, WKUIDelegate {
             if case .failure(let error) = result {
               onFailure("WKUIDelegate.runJavaScriptAlertPanel", error)
             }
-            completionHandler()
+            completion.complete(())
           }
         }
       }
@@ -142,6 +173,13 @@ class UIDelegateImpl: NSObject, WKUIDelegate {
       _ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
       initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void
     ) {
+      let completion = CallOnceCompletionHandler<Void>(defaultValue: ()) { _ in
+        completionHandler()
+      }
+      guard let registrar = registrar else {
+        completion.complete(())
+        return
+      }
       registrar.dispatchOnMainThread { onFailure in
         self.api.runJavaScriptAlertPanel(
           pigeonInstance: self, webView: webView, message: message, frame: frame
@@ -150,7 +188,7 @@ class UIDelegateImpl: NSObject, WKUIDelegate {
             if case .failure(let error) = result {
               onFailure("WKUIDelegate.runJavaScriptAlertPanel", error)
             }
-            completionHandler()
+            completion.complete(())
           }
         }
       }
@@ -162,6 +200,13 @@ class UIDelegateImpl: NSObject, WKUIDelegate {
       _ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
       initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void
     ) {
+      let completion = CallOnceCompletionHandler<Bool>(defaultValue: false) {
+        completionHandler($0)
+      }
+      guard let registrar = registrar else {
+        completion.complete(false)
+        return
+      }
       registrar.dispatchOnMainThread { onFailure in
         self.api.runJavaScriptConfirmPanel(
           pigeonInstance: self, webView: webView, message: message, frame: frame
@@ -169,9 +214,9 @@ class UIDelegateImpl: NSObject, WKUIDelegate {
           DispatchQueue.main.async {
             switch result {
             case .success(let confirmed):
-              completionHandler(confirmed)
+              completion.complete(confirmed)
             case .failure(let error):
-              completionHandler(false)
+              completion.complete(false)
               onFailure("WKUIDelegate.runJavaScriptConfirmPanel", error)
             }
           }
@@ -183,6 +228,13 @@ class UIDelegateImpl: NSObject, WKUIDelegate {
       _ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
       initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void
     ) {
+      let completion = CallOnceCompletionHandler<Bool>(defaultValue: false) {
+        completionHandler($0)
+      }
+      guard let registrar = registrar else {
+        completion.complete(false)
+        return
+      }
       registrar.dispatchOnMainThread { onFailure in
         self.api.runJavaScriptConfirmPanel(
           pigeonInstance: self, webView: webView, message: message, frame: frame
@@ -190,9 +242,9 @@ class UIDelegateImpl: NSObject, WKUIDelegate {
           DispatchQueue.main.async {
             switch result {
             case .success(let confirmed):
-              completionHandler(confirmed)
+              completion.complete(confirmed)
             case .failure(let error):
-              completionHandler(false)
+              completion.complete(false)
               onFailure("WKUIDelegate.runJavaScriptConfirmPanel", error)
             }
           }
@@ -207,6 +259,13 @@ class UIDelegateImpl: NSObject, WKUIDelegate {
       defaultText: String?, initiatedByFrame frame: WKFrameInfo,
       completionHandler: @escaping @MainActor (String?) -> Void
     ) {
+      let completion = CallOnceCompletionHandler<String?>(defaultValue: nil) {
+        completionHandler($0)
+      }
+      guard let registrar = registrar else {
+        completion.complete(nil)
+        return
+      }
       registrar.dispatchOnMainThread { onFailure in
         self.api.runJavaScriptTextInputPanel(
           pigeonInstance: self, webView: webView, prompt: prompt, defaultText: defaultText,
@@ -215,9 +274,9 @@ class UIDelegateImpl: NSObject, WKUIDelegate {
           DispatchQueue.main.async {
             switch result {
             case .success(let response):
-              completionHandler(response)
+              completion.complete(response)
             case .failure(let error):
-              completionHandler(nil)
+              completion.complete(nil)
               onFailure("WKUIDelegate.runJavaScriptTextInputPanel", error)
             }
           }
@@ -230,6 +289,13 @@ class UIDelegateImpl: NSObject, WKUIDelegate {
       defaultText: String?, initiatedByFrame frame: WKFrameInfo,
       completionHandler: @escaping (String?) -> Void
     ) {
+      let completion = CallOnceCompletionHandler<String?>(defaultValue: nil) {
+        completionHandler($0)
+      }
+      guard let registrar = registrar else {
+        completion.complete(nil)
+        return
+      }
       registrar.dispatchOnMainThread { onFailure in
         self.api.runJavaScriptTextInputPanel(
           pigeonInstance: self, webView: webView, prompt: prompt, defaultText: defaultText,
@@ -238,9 +304,9 @@ class UIDelegateImpl: NSObject, WKUIDelegate {
           DispatchQueue.main.async {
             switch result {
             case .success(let response):
-              completionHandler(response)
+              completion.complete(response)
             case .failure(let error):
-              completionHandler(nil)
+              completion.complete(nil)
               onFailure("WKUIDelegate.runJavaScriptTextInputPanel", error)
             }
           }

@@ -7,7 +7,12 @@ import Foundation
 /// Implementation of `NSObject` that calls to Dart in callback methods.
 class NSObjectImpl: NSObject {
   let api: PigeonApiProtocolNSObject
-  unowned let registrar: ProxyAPIRegistrar
+  // Held weakly for consistency with the other delegates and as
+  // defense-in-depth. This observer is owned by the registrar's instance
+  // manager and does not normally outlive the registrar; `weak` (rather than
+  // `unowned`) ensures any unexpected late KVO callback is a safe no-op instead
+  // of a dangling-reference abort.
+  weak var registrar: ProxyAPIRegistrar?
 
   init(api: PigeonApiProtocolNSObject, registrar: ProxyAPIRegistrar) {
     self.api = api
@@ -61,6 +66,7 @@ class NSObjectImpl: NSObject {
     forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?,
     context: UnsafeMutableRawPointer?
   ) {
+    guard let registrar = registrar else { return }
     NSObjectImpl.handleObserveValue(
       withApi: api, registrar: registrar, instance: self as NSObject, forKeyPath: keyPath,
       of: object, change: change,

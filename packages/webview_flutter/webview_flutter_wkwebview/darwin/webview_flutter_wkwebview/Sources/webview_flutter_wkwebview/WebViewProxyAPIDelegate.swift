@@ -6,7 +6,13 @@ import WebKit
 
 class WebViewImpl: WKWebView {
   let api: PigeonApiProtocolWKWebView
-  unowned let registrar: ProxyAPIRegistrar
+  // Held weakly because a `WKWebView` can be retained by the view hierarchy or
+  // reused (e.g. a prewarmed instance) and therefore outlive the
+  // `ProxyAPIRegistrar` (owned by the plugin/engine). A late KVO callback that
+  // arrived after the registrar was released used to dereference a dangling
+  // `unowned` reference and abort the process; `weak` + a nil-guard makes it a
+  // safe no-op.
+  weak var registrar: ProxyAPIRegistrar?
 
   init(
     api: PigeonApiProtocolWKWebView, registrar: ProxyAPIRegistrar, frame: CGRect,
@@ -29,6 +35,7 @@ class WebViewImpl: WKWebView {
     forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?,
     context: UnsafeMutableRawPointer?
   ) {
+    guard let registrar = registrar else { return }
     NSObjectImpl.handleObserveValue(
       withApi: (api as! PigeonApiWKWebView).pigeonApiNSObject, registrar: registrar,
       instance: self as NSObject,

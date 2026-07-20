@@ -31,6 +31,31 @@ class WebViewProxyAPITests: XCTestCase {
     XCTAssertNotNil(instance)
   }
 
+  /// Regression test for the fatal `SIGABRT` ("Attempted to read an unowned
+  /// reference but object ... was already destroyed"). A `WKWebView` can be
+  /// retained by the view hierarchy or a prewarmed/reused instance and outlive
+  /// the `ProxyAPIRegistrar` (owned by the plugin/engine). If a KVO callback
+  /// then fires, reading the registrar must be a safe no-op instead of aborting.
+  @MainActor func testObserveValueAfterRegistrarDeallocatedIsIgnored() {
+    var registrar: TestProxyApiRegistrar? = TestProxyApiRegistrar()
+    let api = webViewProxyAPI(forRegistrar: registrar!).pigeonApiWKWebView
+    let instance = WebViewImpl(
+      api: api, registrar: registrar!, frame: .zero,
+      configuration: WKWebViewConfiguration())
+
+    // Simulate engine/plugin teardown while the web view is still alive.
+    registrar = nil
+
+    // Must not abort reading the (now released) registrar. Reaching the
+    // assertion below (rather than aborting the process) is the regression
+    // guard; a freshly created web view has not loaded anything, so its URL is
+    // nil.
+    instance.observeValue(
+      forKeyPath: "estimatedProgress", of: instance, change: nil, context: nil)
+
+    XCTAssertNil(instance.url)
+  }
+
   @MainActor func testConfiguration() {
     let registrar = TestProxyApiRegistrar()
     let api = webViewProxyAPI(forRegistrar: registrar)
