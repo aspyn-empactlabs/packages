@@ -34,7 +34,19 @@ public class WebViewFlutterPlugin: NSObject, FlutterPlugin {
       registrar.addSceneDelegate(plugin)
     #endif
 
-    registrar.register(viewFactory, withId: "plugins.flutter.io/webview")
+    #if os(iOS)
+      // WKWebView's own UIGestureRecognizers get stuck in a stale state when Flutter cancels
+      // them through the gesture arena, which drops every other tap in a fast tap sequence.
+      // Registering with the hitTest based policy skips that asynchronous cancellation path.
+      // See: https://github.com/flutter/flutter/issues/175099 and
+      // https://github.com/flutter/flutter/issues/94325.
+      registrar.register(
+        viewFactory, withId: "plugins.flutter.io/webview",
+        gestureRecognizersBlockingPolicy:
+          FlutterPlatformViewGestureRecognizersBlockingPolicyDoNotBlockGesture)
+    #else
+      registrar.register(viewFactory, withId: "plugins.flutter.io/webview")
+    #endif
     registrar.publish(plugin)
   }
 
