@@ -75,6 +75,17 @@ class FWFWebViewFlutterWKWebViewExternalAPITests: XCTestCase {
       XCTAssertEqual(result, webView)
     }
 
+    @MainActor func testRegistersViewFactoryWithDoNotBlockGesturePolicy() {
+      let registry = TestRegistry()
+      let registrar = registry.registrar(forPlugin: "")!
+
+      WebViewFlutterPlugin.register(with: registrar)
+
+      XCTAssertEqual(
+        registry.registrar.registeredGestureBlockingPolicy,
+        FlutterPlatformViewGestureRecognizersBlockingPolicyDoNotBlockGesture)
+    }
+
     @MainActor func testWebViewForIdentifierHandlesIncorrectRegistrar() {
       let registrar = TestFlutterPluginRegistrar()
       // Ensure that passing an empty registry, such as the FlutterAppDelegate
@@ -140,10 +151,13 @@ class TestFlutterPluginRegistrar: NSObject, FlutterPluginRegistrar {
 
     }
 
+    var registeredGestureBlockingPolicy: FlutterPlatformViewGestureRecognizersBlockingPolicy? = nil
+
     func register(
       _ factory: FlutterPlatformViewFactory, withId factoryId: String,
       gestureRecognizersBlockingPolicy: FlutterPlatformViewGestureRecognizersBlockingPolicy
     ) {
+      registeredGestureBlockingPolicy = gestureRecognizersBlockingPolicy
     }
 
     func addSceneDelegate(_ delegate: any FlutterSceneLifeCycleDelegate) {
